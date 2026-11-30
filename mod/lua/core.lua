@@ -24,6 +24,19 @@ local H = Heistelago
 
 local HEIST_PREFIX = "Heist: "
 local PROGRESSIVE_DIFFICULTY = "Progressive Difficulty"
+local MAX_BURST_NOTIFICATIONS = 3  -- more items than this at once: one summary message instead
+local RECENT_ITEMS = 10  -- items kept for the status screen
+
+-- Internal difficulty ID -> name shown to the player.
+local DIFFICULTY_NAMES = {
+	normal = "Normal",
+	hard = "Hard",
+	overkill = "Very Hard",
+	overkill_145 = "Overkill",
+	easy_wish = "Mayhem",
+	overkill_290 = "Death Wish",
+	sm_wish = "Death Sentence",
+}
 
 -- Must match BONUSES in items.py. Traps are recognised by their " Trap" suffix.
 local BONUSES = {
@@ -90,6 +103,7 @@ function H:new_state(seed)
 		cleared = {},  -- heist name -> true, heists cleared at goal difficulty or higher
 		goal = false,
 		pending = {},  -- bonuses and traps waiting to be applied: { name, from }
+		recent = {},  -- last items received, newest first: { name, from }
 		ap = nil,  -- cached ap_file content, so locks still work when the client is closed
 	}
 end
@@ -102,6 +116,7 @@ function H:load_state(seed)
 		self.state.checks = self.state.checks or {}
 		self.state.cleared = self.state.cleared or {}
 		self.state.pending = self.state.pending or {}
+		self.state.recent = self.state.recent or {}
 	else
 		self.state = self:new_state(seed)
 	end
@@ -154,6 +169,7 @@ end
 -- Handle items received since the last poll. Heists and difficulties need nothing here:
 -- they are derived from the full item list (see unlocked_heists / difficulty_count).
 function H:process_new_items()
+	local new_items = {}
 	for _, item in ipairs(self.ap.items or {}) do
 		if item.index > self.state.applied_index then
 			self:log("Received " .. tostring(item.name) .. " from " .. tostring(item.from))
@@ -161,7 +177,22 @@ function H:process_new_items()
 				-- TODO: apply effects. For now they are only queued.
 				table.insert(self.state.pending, { name = item.name, from = item.from })
 			end
+			table.insert(self.state.recent, 1, { name = item.name, from = item.from })
+			table.insert(new_items, item)
 			self.state.applied_index = item.index
+		end
+	end
+	-- Keep only the last RECENT_ITEMS entries.
+	while #self.state.recent > RECENT_ITEMS do
+		table.remove(self.state.recent)
+	end
+
+	-- One message per item, or a summary when many arrive at once (e.g. first connection).
+	if #new_items > MAX_BURST_NOTIFICATIONS then
+		self:notify("Received " .. #new_items .. " items. See Mod Options > Archipelago.")
+	else
+		for _, item in ipairs(new_items) do
+			self:notify(item.name .. "  (from " .. tostring(item.from) .. ")")
 		end
 	end
 end
@@ -252,21 +283,103 @@ function H:show_message(text)
 	QuickMenu:new("Archipelago", text, { { text = "OK", is_cancel_button = true } }, true)
 end
 
+-- Short on-screen message during a heist (queued by the game if several arrive). Log only in menus.
+function H:notify(text)
+	self:log(text)
+	if Utils:IsInHeist() and managers.hud and managers.hud.present_mid_text then
+		pcall(managers.hud.present_mid_text, managers.hud, { title = "Archipelago", text = text, time = 4 })
+	end
+end
+
+function H:difficulty_name(index)
+	local slot_data = self:slot_data()
+	local id = slot_data and slot_data.difficulties and slot_data.difficulties[index + 1]
+	return DIFFICULTY_NAMES[id] or tostring(id)
+end
+
+local function count_keys(t)
+	local count = 0
+	for _ in pairs(t or {}) do
+		count = count + 1
+	end
+	return count
+end
+
+-- Text of the status screen (Mod Options > Archipelago).
+function H:status_text()
+	local slot_data = self:slot_data()
+	if not slot_data then
+		return "No Archipelago data yet.\nStart the PAYDAY2 Heistelago Client from the Archipelago launcher and connect."
+	end
+	local lines = {}
+	local function add(line)
+		table.insert(lines, line)
+	end
+
+	add("Client: " .. (self.connected and "connected" or "NOT connected (using last known data)"))
+	add("Slot: " .. tostring(self.ap.slot))
+	add("")
+
+	local unlocked_diff = self:difficulty_count()
+	add("Difficulty: up to " .. self:difficulty_name(unlocked_diff)
+		.. "  (max " .. self:difficulty_name(slot_data.max_difficulty) .. ")")
+	add("Goal: " .. count_keys(self.state.cleared) .. "/" .. slot_data.goal_heist_count
+		.. " heists cleared on " .. self:difficulty_name(slot_data.goal_difficulty) .. " or higher"
+		.. (self.state.goal and "  - DONE!" or ""))
+	add("Checks sent: " .. #self.state.checks)
+	add("")
+
+	-- Heists, sorted by name.
+	local unlocked, locked = {}, {}
+	local owned = self:unlocked_heists()
+	for name in pairs(slot_data.heists or {}) do
+		if owned[name] then
+			table.insert(unlocked, name .. (self.state.cleared[name] and " (cleared)" or ""))
+		else
+			table.insert(locked, name)
+		end
+	end
+	table.sort(unlocked)
+	table.sort(locked)
+	add("Unlocked heists (" .. #unlocked .. "): " .. table.concat(unlocked, ", "))
+	add("Locked heists (" .. #locked .. "): " .. (#locked > 0 and table.concat(locked, ", ") or "none"))
+	add("")
+
+	local pending = {}
+	for _, item in ipairs(self.state.pending) do
+		table.insert(pending, item.name)
+	end
+	add("Waiting bonuses/traps: " .. (#pending > 0 and table.concat(pending, ", ") or "none"))
+
+	local recent = {}
+	for _, item in ipairs(self.state.recent) do
+		table.insert(recent, item.name .. " (" .. tostring(item.from) .. ")")
+	end
+	add("Last received: " .. (#recent > 0 and table.concat(recent, ", ") or "nothing yet"))
+	return table.concat(lines, "\n")
+end
+
+function H:show_status()
+	QuickMenu:new("Archipelago", self:status_text(), { { text = "OK", is_cancel_button = true } }, true)
+end
+
 -- --- Checks --------------------------------------------------------------------------------------
 
+-- Returns true if the check is new (not sent before).
 function H:send_check(location_id)
 	if not self.state then
-		return
+		return false
 	end
 	for _, id in ipairs(self.state.checks) do
 		if id == location_id then
-			return
+			return false
 		end
 	end
 	table.insert(self.state.checks, location_id)
 	self:log("Check " .. tostring(location_id))
 	self:save_state()
 	self:write_game_file()
+	return true
 end
 
 -- Called for every secured bag (LootManager:sync_secure_loot).
@@ -284,8 +397,8 @@ function H:on_bag_secured(carry_id)
 	local thresholds = heist and heist.bag_locations and heist.bag_locations[level_id]
 	for _, threshold in ipairs(thresholds or {}) do
 		-- threshold = { bags, location ID }
-		if self.bags.count >= threshold[1] then
-			self:send_check(threshold[2])
+		if self.bags.count >= threshold[1] and self:send_check(threshold[2]) then
+			self:notify(threshold[1] .. " bags secured - check sent!")
 		end
 	end
 end
@@ -303,8 +416,14 @@ function H:on_heist_completed(job_id, difficulty)
 	end
 	-- Cumulative: winning on difficulty N also checks every difficulty below it.
 	local locations = heist.difficulty_locations or {}
+	local sent = 0
 	for i = 1, math.min(index + 1, #locations) do
-		self:send_check(locations[i])
+		if self:send_check(locations[i]) then
+			sent = sent + 1
+		end
+	end
+	if sent > 0 then
+		self:notify(name .. " cleared on " .. self:difficulty_name(index) .. " - " .. sent .. " check(s) sent!")
 	end
 
 	local slot_data = self:slot_data()
@@ -317,7 +436,7 @@ function H:on_heist_completed(job_id, difficulty)
 		self:log("Goal progress: " .. count .. "/" .. slot_data.goal_heist_count)
 		if count >= slot_data.goal_heist_count and not self.state.goal then
 			self.state.goal = true
-			self:log("Goal reached!")
+			self:notify("GOAL REACHED! Congratulations!")
 		end
 		self:save_state()
 		self:write_game_file()
@@ -337,5 +456,7 @@ end
 -- Called every frame by SuperBLT, in menus and during heists.
 Hooks:Add("MenuUpdate", "Heistelago_MenuUpdate", on_update)
 Hooks:Add("GameSetupUpdate", "Heistelago_GameSetupUpdate", on_update)
+
+dofile(ModPath .. "lua/menu.lua")
 
 H:poll()
