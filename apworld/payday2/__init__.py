@@ -1,8 +1,10 @@
 from typing import Any, ClassVar
 
+import settings
 from BaseClasses import ItemClassification, Region, Tutorial
 from Options import OptionError
 from worlds.AutoWorld import WebWorld, World
+from worlds.LauncherComponents import Component, Type, components, launch
 
 from .heists import DIFFICULTIES, HEISTS, Heist
 from .items import (BONUSES, GAME, HEIST_CLEARED, NEUTRAL_FILLERS, PROGRESSIVE_DIFFICULTY, TRAPS, Payday2Item,
@@ -11,6 +13,24 @@ from .locations import (LocationInfo, Payday2Location, cleared_event_name, locat
                         locations_for)
 from .options import Payday2Options
 from .rules import set_completion_condition, set_rules
+
+
+def launch_client(*args: str) -> None:
+    from .client import launch as launch_payday2_client
+    launch(launch_payday2_client, name="Payday2Client", args=args)
+
+
+components.append(Component("PAYDAY 2 Client", func=launch_client, component_type=Type.CLIENT))
+
+
+class Payday2Settings(settings.Group):
+    class SaveFolder(settings.UserFolderPath):
+        """Folder where the client and the BLT mod exchange files: <PAYDAY 2 install>/mods/saves"""
+        description = "PAYDAY 2 mods/saves folder"
+        required = False
+
+    save_folder: SaveFolder = SaveFolder("C:/Program Files (x86)/Steam/steamapps/common/PAYDAY 2/mods/saves")
+
 
 # Weights of neutral fillers vs bonuses among non-trap filler slots.
 NEUTRAL_WEIGHT = 3
@@ -34,6 +54,8 @@ class Payday2World(World):
 
     game = GAME
     web = Payday2Web()
+    settings: ClassVar[Payday2Settings]
+    settings_key = "payday2_options"
     options_dataclass = Payday2Options
     options: Payday2Options
     item_name_to_id: ClassVar[dict[str, int]] = item_name_to_id
