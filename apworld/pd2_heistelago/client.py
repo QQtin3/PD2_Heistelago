@@ -2,7 +2,9 @@
 
 The PAYDAY 2 Lua side cannot open a websocket, so both sides exchange two files in
 the exchange folder (PAYDAY 2 `mods/saves`, see `Payday2Settings`). Each file has a
-single writer and is written atomically (write to `.tmp`, then rename).
+single writer. The client writes atomically (write to `.tmp`, then rename); the mod
+writes directly (Lua's os.rename can't replace a file on Windows), so an incomplete
+game_to_ap.json is simply retried at the next poll.
 
 ap_to_game.json (written by this client, read by the mod):
     {
@@ -116,7 +118,7 @@ class Payday2Context(CommonContext):
         # which only exists once kvui is imported. It just sets the window title and log tab.
         class Payday2Manager(GameManager):
             logging_pairs = [("Client", "Archipelago")]
-            base_title = "Archipelago PAYDAY 2 Client"
+            base_title = "Archipelago PAYDAY2 Heistelago Client"
 
         self.ui = Payday2Manager(self)
         # create_task runs the window in the background, alongside the server connection.
@@ -247,13 +249,13 @@ def launch(*launch_args: str) -> None:
     import colorama
 
     # Standard client arguments: --connect, --password, --nogui, plus --name and an archipelago:// URL.
-    parser = get_base_parser(description="PAYDAY 2 Archipelago client.")
+    parser = get_base_parser(description="PAYDAY2 Heistelago Archipelago client.")
     parser.add_argument("--name", default=None, help="Slot name to connect as.")
     parser.add_argument("url", nargs="?", help="Archipelago connection url")
     # handle_url_arg splits an "archipelago://name:password@host:port" URL into --name/--password/--connect.
     args = handle_url_arg(parser.parse_args(launch_args), parser=parser)
 
-    Utils.init_logging("Payday2Client", exception_logger="Client")
+    Utils.init_logging("HeistelagoClient", exception_logger="Client")
     colorama.just_fix_windows_console()  # colored console output on Windows
     asyncio.run(main(args))
     colorama.deinit()

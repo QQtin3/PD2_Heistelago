@@ -17,10 +17,10 @@ from .rules import set_completion_condition, set_rules
 
 def launch_client(*args: str) -> None:
     from .client import launch as launch_payday2_client
-    launch(launch_payday2_client, name="Payday2Client", args=args)
+    launch(launch_payday2_client, name="HeistelagoClient", args=args)
 
 
-components.append(Component("PAYDAY 2 Client", func=launch_client, component_type=Type.CLIENT))
+components.append(Component("PAYDAY2 Heistelago Client", func=launch_client, component_type=Type.CLIENT))
 
 
 class Payday2Settings(settings.Group):
@@ -137,14 +137,28 @@ class Payday2World(World):
         set_completion_condition(self)
 
     def fill_slot_data(self) -> dict[str, Any]:
+        # Per heist: game IDs to recognise it, and the location IDs the mod must send.
+        heists: dict[str, dict[str, Any]] = {
+            h.name: {
+                "job_ids": list(h.job_ids),
+                "levels": [d.level_id for d in h.days],
+                "difficulty_locations": [],  # location IDs, index = difficulty (Normal first)
+                "bag_locations": {},  # level_id -> [[bags, location ID], ...], lowest threshold first
+            }
+            for h in self.available_heists
+        }
+        for info in self.location_infos:
+            entry = heists[info.heist.name]
+            if info.difficulty is not None:
+                entry["difficulty_locations"].append(info.id)
+            else:
+                entry["bag_locations"].setdefault(info.level_id, []).append([info.bags, info.id])
+
         return {
             "difficulties": [diff_id for _, diff_id in DIFFICULTIES],
             "max_difficulty": self.options.max_difficulty.value,
             "goal_heist_count": self.options.goal_heist_count.value,
             "goal_difficulty": self.options.goal_difficulty.value,
             "bag_checks": self.options.bag_checks.value,
-            "heists": {
-                h.name: {"job_ids": list(h.job_ids), "levels": [d.level_id for d in h.days]}
-                for h in self.available_heists
-            },
+            "heists": heists,
         }

@@ -1,0 +1,341 @@
+-- Heistelago core: state, file exchange with the Archipelago client, unlocks and checks.
+-- Loaded by every hook file (dofile). PAYDAY 2 rebuilds the Lua state on each menu/level load,
+-- so this runs again each time and reloads the persistent state from disk.
+if Heistelago then
+	return
+end
+
+Heistelago = {
+	-- Files shared with the client (format: see client.py in the APWorld).
+	ap_file = SavePath .. "ap_to_game.json",  -- written by the client, read here
+	game_file = SavePath .. "game_to_ap.json",  -- written here, read by the client
+	-- Mod's own save: applied items, sent checks, cleared heists... (per seed).
+	state_file = SavePath .. "heistelago_state.json",
+	poll_interval = 1,  -- seconds between two reads of ap_file
+
+	ap = nil,  -- last ap_to_game.json content with connected = true (or cached copy)
+	connected = false,  -- client currently connected to the AP server
+	state = nil,  -- persistent state, see new_state()
+	bags = { level_id = nil, count = 0 },  -- bags secured in the current run
+	timer = 0,
+}
+
+local H = Heistelago
+
+local HEIST_PREFIX = "Heist: "
+local PROGRESSIVE_DIFFICULTY = "Progressive Difficulty"
+
+-- Must match BONUSES in items.py. Traps are recognised by their " Trap" suffix.
+local BONUSES = {
+	["Keycard"] = true,
+	["Body Bag"] = true,
+	["Extra Pager"] = true,
+	["Nimble Fingers"] = true,
+	["Free Deployable"] = true,
+	["Extra Down"] = true,
+	["Throwing Arm"] = true,
+}
+
+-- Non-heist jobs that are never locked.
+local ALWAYS_ALLOWED_JOBS = {
+	safehouse = true,  -- old safehouse
+	chill = true,  -- safehouse
+	chill_combat = true,  -- safehouse raid
+	short1 = true,  -- tutorials
+	short2 = true,
+}
+
+-- --- Helpers -------------------------------------------------------------------------------------
+
+function H:log(msg)
+	log("[Heistelago] " .. tostring(msg))
+end
+
+local function read_json(path)
+	local file = io.open(path, "r")
+	if not file then
+		return nil
+	end
+	local content = file:read("*all")
+	file:close()
+	-- pcall: a file being rewritten by the client may be incomplete, just retry next poll.
+	local ok, data = pcall(json.decode, content)
+	if ok and type(data) == "table" then
+		return data
+	end
+	return nil
+end
+
+local function write_json(path, data)
+	local file = io.open(path, "w")
+	if not file then
+		H:log("Cannot write " .. path)
+		return
+	end
+	file:write(json.encode(data))
+	file:close()
+end
+
+local function is_trap(name)
+	return name:sub(-5) == " Trap"
+end
+
+-- --- Persistent state ----------------------------------------------------------------------------
+
+function H:new_state(seed)
+	return {
+		seed = seed,
+		applied_index = -1,  -- index of the last item processed from ap_file
+		checks = {},  -- location IDs sent (append-only)
+		cleared = {},  -- heist name -> true, heists cleared at goal difficulty or higher
+		goal = false,
+		pending = {},  -- bonuses and traps waiting to be applied: { name, from }
+		ap = nil,  -- cached ap_file content, so locks still work when the client is closed
+	}
+end
+
+-- Load the state from disk. With a seed, a state from another seed is discarded.
+function H:load_state(seed)
+	local saved = read_json(self.state_file)
+	if saved and (seed == nil or saved.seed == seed) then
+		self.state = saved
+		self.state.checks = self.state.checks or {}
+		self.state.cleared = self.state.cleared or {}
+		self.state.pending = self.state.pending or {}
+	else
+		self.state = self:new_state(seed)
+	end
+end
+
+function H:save_state()
+	if self.state then
+		write_json(self.state_file, self.state)
+	end
+end
+
+function H:write_game_file()
+	if not self.state or not self.state.seed then
+		return
+	end
+	write_json(self.game_file, {
+		seed = self.state.seed,
+		checks = self.state.checks,
+		goal = self.state.goal,
+	})
+end
+
+-- --- Polling the client --------------------------------------------------------------------------
+
+function H:poll()
+	local data = read_json(self.ap_file)
+	self.connected = data ~= nil and data.connected == true
+
+	if self.connected then
+		-- New seed (or first poll): load the matching state, or start a fresh one.
+		local reloaded = false
+		if not self.state or self.state.seed ~= data.seed then
+			self:load_state(data.seed)
+			reloaded = true
+		end
+		local changed = reloaded or self.ap == nil or #(data.items or {}) ~= #(self.ap.items or {})
+		self.ap = data
+		if changed then
+			self.state.ap = data
+			self:process_new_items()
+			self:save_state()
+		end
+	elseif not self.state then
+		-- Client closed or not connected yet: use the last known data from the save.
+		self:load_state(nil)
+		self.ap = self.state.ap
+	end
+end
+
+-- Handle items received since the last poll. Heists and difficulties need nothing here:
+-- they are derived from the full item list (see unlocked_heists / difficulty_count).
+function H:process_new_items()
+	for _, item in ipairs(self.ap.items or {}) do
+		if item.index > self.state.applied_index then
+			self:log("Received " .. tostring(item.name) .. " from " .. tostring(item.from))
+			if BONUSES[item.name] or is_trap(item.name) then
+				-- TODO: apply effects. For now they are only queued.
+				table.insert(self.state.pending, { name = item.name, from = item.from })
+			end
+			self.state.applied_index = item.index
+		end
+	end
+end
+
+-- --- Unlocks -------------------------------------------------------------------------------------
+
+function H:slot_data()
+	return self.ap and self.ap.slot_data
+end
+
+-- Heist name -> slot_data entry for a job_id, or nil if the job is not an AP heist.
+function H:heist_for_job(job_id)
+	local slot_data = self:slot_data()
+	if not slot_data or not job_id then
+		return nil
+	end
+	for name, heist in pairs(slot_data.heists or {}) do
+		for _, id in ipairs(heist.job_ids or {}) do
+			if id == job_id then
+				return name, heist
+			end
+		end
+	end
+	return nil
+end
+
+function H:unlocked_heists()
+	local unlocked = {}
+	for _, item in ipairs(self.ap and self.ap.items or {}) do
+		if item.name:sub(1, #HEIST_PREFIX) == HEIST_PREFIX then
+			unlocked[item.name:sub(#HEIST_PREFIX + 1)] = true
+		end
+	end
+	return unlocked
+end
+
+-- Number of Progressive Difficulty received = highest unlocked difficulty index (0 = Normal).
+function H:difficulty_count()
+	local count = 0
+	for _, item in ipairs(self.ap and self.ap.items or {}) do
+		if item.name == PROGRESSIVE_DIFFICULTY then
+			count = count + 1
+		end
+	end
+	return count
+end
+
+-- Internal difficulty ID ("overkill_145"...) -> index (0 = Normal), or nil.
+function H:difficulty_index(difficulty)
+	local slot_data = self:slot_data()
+	for i, id in ipairs(slot_data and slot_data.difficulties or {}) do
+		if id == difficulty then
+			return i - 1
+		end
+	end
+	return nil
+end
+
+-- Returns true, or false and a message for the player.
+function H:can_start_job(job_data)
+	local job_id = job_data and job_data.job_id
+	if ALWAYS_ALLOWED_JOBS[job_id] then
+		return true
+	end
+	if not self.ap then
+		return false, "No Archipelago data yet. Start the PAYDAY 2 Client from the Archipelago launcher and connect."
+	end
+	if job_data.professional then
+		return false, "Pro Jobs are disabled in Archipelago."
+	end
+	local name = self:heist_for_job(job_id)
+	if not name then
+		return false, "This heist is not part of your Archipelago seed."
+	end
+	if not self:unlocked_heists()[name] then
+		return false, name .. " is locked. Receive \"Heist: " .. name .. "\" to unlock it."
+	end
+	local index = self:difficulty_index(job_data.difficulty)
+	local unlocked = self:difficulty_count()
+	if index == nil or index > unlocked then
+		local slot_data = self:slot_data()
+		return false, "This difficulty is locked. Highest unlocked: " .. tostring(slot_data.difficulties[unlocked + 1]) .. "."
+	end
+	return true
+end
+
+function H:show_message(text)
+	QuickMenu:new("Archipelago", text, { { text = "OK", is_cancel_button = true } }, true)
+end
+
+-- --- Checks --------------------------------------------------------------------------------------
+
+function H:send_check(location_id)
+	if not self.state then
+		return
+	end
+	for _, id in ipairs(self.state.checks) do
+		if id == location_id then
+			return
+		end
+	end
+	table.insert(self.state.checks, location_id)
+	self:log("Check " .. tostring(location_id))
+	self:save_state()
+	self:write_game_file()
+end
+
+-- Called for every secured bag (LootManager:sync_secure_loot).
+function H:on_bag_secured(carry_id)
+	if tweak_data.carry.small_loot[carry_id] then
+		return  -- small loot (money stacks, jewelry pieces...) is not a bag
+	end
+	local level_id = managers.job:current_level_id()
+	if self.bags.level_id ~= level_id then
+		self.bags = { level_id = level_id, count = 0 }
+	end
+	self.bags.count = self.bags.count + 1
+
+	local _, heist = self:heist_for_job(managers.job:current_job_id())
+	local thresholds = heist and heist.bag_locations and heist.bag_locations[level_id]
+	for _, threshold in ipairs(thresholds or {}) do
+		-- threshold = { bags, location ID }
+		if self.bags.count >= threshold[1] then
+			self:send_check(threshold[2])
+		end
+	end
+end
+
+function H:reset_bags()
+	self.bags = { level_id = nil, count = 0 }
+end
+
+-- Called when a whole contract is won (last day of a multi-day heist).
+function H:on_heist_completed(job_id, difficulty)
+	local name, heist = self:heist_for_job(job_id)
+	local index = self:difficulty_index(difficulty)
+	if not name or not index then
+		return
+	end
+	-- Cumulative: winning on difficulty N also checks every difficulty below it.
+	local locations = heist.difficulty_locations or {}
+	for i = 1, math.min(index + 1, #locations) do
+		self:send_check(locations[i])
+	end
+
+	local slot_data = self:slot_data()
+	if index >= slot_data.goal_difficulty then
+		self.state.cleared[name] = true
+		local count = 0
+		for _ in pairs(self.state.cleared) do
+			count = count + 1
+		end
+		self:log("Goal progress: " .. count .. "/" .. slot_data.goal_heist_count)
+		if count >= slot_data.goal_heist_count and not self.state.goal then
+			self.state.goal = true
+			self:log("Goal reached!")
+		end
+		self:save_state()
+		self:write_game_file()
+	end
+end
+
+-- --- Update loop ---------------------------------------------------------------------------------
+
+local function on_update(t, dt)
+	H.timer = H.timer + dt
+	if H.timer >= H.poll_interval then
+		H.timer = 0
+		H:poll()
+	end
+end
+
+-- Called every frame by SuperBLT, in menus and during heists.
+Hooks:Add("MenuUpdate", "Heistelago_MenuUpdate", on_update)
+Hooks:Add("GameSetupUpdate", "Heistelago_GameSetupUpdate", on_update)
+
+H:poll()

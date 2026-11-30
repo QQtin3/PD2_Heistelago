@@ -1,0 +1,14 @@
+{
+	"name" : "Heistelago",
+	"description" : "PAYDAY 2 x Archipelago: heists and difficulties are unlocked by items, secured bags and completed heists send checks. Requires the PAYDAY 2 Heistelago Client from the Archipelago launcher.",
+	"author" : "QQtin",
+	"contact": "dev@qqtinworks.fr",
+	"version" : "0.1.0",
+	"blt_version" : 2,
+	"hooks" : [
+		{ "hook_id" : "lib/managers/menumanager", "script_path" : "lua/hooks/menumanager.lua" },
+		{ "hook_id" : "lib/managers/menumanagerpd2", "script_path" : "lua/hooks/menumanagerpd2.lua" },
+		{ "hook_id" : "lib/managers/lootmanager", "script_path" : "lua/hooks/lootmanager.lua" },
+		{ "hook_id" : "lib/states/missionendstate", "script_path" : "lua/hooks/missionendstate.lua" }
+	]
+}

@@ -2,7 +2,7 @@ from BaseClasses import Item, ItemClassification
 
 from .heists import HEISTS
 
-GAME = "PAYDAY 2"
+GAME = "PAYDAY2 Heistelago"
 BASE_ID = 0x5D2_0000
 
 # ID layout (offsets from BASE_ID):
@@ -19,7 +19,6 @@ NEUTRAL_FILLERS = (
     "Spending Cash",
     "Offshore Cash",
     "XP Bundle",
-    "Continental Coins",
     "Random Weapon Mod",
 )
 
