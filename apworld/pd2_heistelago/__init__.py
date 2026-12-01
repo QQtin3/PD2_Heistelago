@@ -141,7 +141,7 @@ class Payday2World(World):
         heists: dict[str, dict[str, Any]] = {
             h.name: {
                 "job_ids": list(h.job_ids),
-                "levels": [d.level_id for d in h.days],
+                "levels": [list(d.level_ids) for d in h.days],  # per day, all levels that can be played
                 "difficulty_locations": [],  # location IDs, index = difficulty (Normal first)
                 "bag_locations": {},  # level_id -> [[bags, location ID], ...], lowest threshold first
             }
@@ -153,6 +153,13 @@ class Payday2World(World):
                 entry["difficulty_locations"].append(info.id)
             else:
                 entry["bag_locations"].setdefault(info.level_id, []).append([info.bags, info.id])
+        # Alternative levels of a day (night version...) share the bag checks of the day.
+        for h in self.available_heists:
+            bag_locations = heists[h.name]["bag_locations"]
+            for day in h.days:
+                if day.level_id in bag_locations:
+                    for alt in day.alt_level_ids:
+                        bag_locations[alt] = bag_locations[day.level_id]
 
         return {
             "difficulties": [diff_id for _, diff_id in DIFFICULTIES],
