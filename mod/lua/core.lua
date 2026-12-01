@@ -40,17 +40,6 @@ local DIFFICULTY_NAMES = {
 	sm_wish = "Death Sentence",
 }
 
--- Must match BONUSES in items.py. Traps are recognised by their " Trap" suffix.
-local BONUSES = {
-	["Keycard"] = true,
-	["Body Bag"] = true,
-	["Extra Pager"] = true,
-	["Nimble Fingers"] = true,
-	["Free Deployable"] = true,
-	["Extra Down"] = true,
-	["Throwing Arm"] = true,
-}
-
 -- Non-heist jobs that are never locked.
 local ALWAYS_ALLOWED_JOBS = {
 	safehouse = true,  -- old safehouse
@@ -89,10 +78,6 @@ local function write_json(path, data)
 	end
 	file:write(json.encode(data))
 	file:close()
-end
-
-local function is_trap(name)
-	return name:sub(-5) == " Trap"
 end
 
 -- --- Persistent state ----------------------------------------------------------------------------
@@ -177,8 +162,8 @@ function H:process_new_items()
 	for _, item in ipairs(self.ap.items or {}) do
 		if item.index > self.state.applied_index then
 			self:log("Received " .. tostring(item.name) .. " from " .. tostring(item.from))
-			if BONUSES[item.name] or is_trap(item.name) then
-				-- Applied later by update_effects (effects.lua).
+			if self:is_queued_item(item.name) then
+				-- Fillers, bonuses and traps: applied later (effects.lua).
 				table.insert(self.state.pending, { name = item.name, from = item.from })
 			end
 			table.insert(self.state.recent, 1, { name = item.name, from = item.from })
@@ -388,7 +373,7 @@ function H:status_text()
 	for _, item in ipairs(self.state.pending) do
 		table.insert(pending, item.name)
 	end
-	add("Waiting bonuses/traps: " .. (#pending > 0 and table.concat(pending, ", ") or "none"))
+	add("Waiting items: " .. (#pending > 0 and table.concat(pending, ", ") or "none"))
 
 	local recent = {}
 	for _, item in ipairs(self.state.recent) do
@@ -490,6 +475,7 @@ local function on_update(t, dt)
 		H.timer = 0
 		H:poll()
 		H:flush_chat_backlog()
+		H:update_fillers()
 		H:update_effects()
 	end
 end

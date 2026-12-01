@@ -1,4 +1,4 @@
--- Bonus and trap effects.
+-- Filler, bonus and trap effects. Fillers are applied in the main menu (see update_fillers).
 -- Bonuses waiting in state.pending are applied once, when the player spawns in an AP heist.
 -- Bonuses received later during that heist wait for the next one.
 -- Traps are applied at the next valid moment of a heist (each one decides, see TRAP_EFFECTS).
@@ -264,4 +264,86 @@ function H:update_effects()
 		end
 		return applied
 	end)
+end
+
+-- --- Fillers -------------------------------------------------------------------------------------
+
+local SPENDING_CASH = 100000
+local OFFSHORE_CASH = 500000
+local MAX_LEVEL_XP = 500000  -- XP Bundle at the level cap (still counts for infamy)
+local DROP_ATTEMPTS = 5  -- a drop roll can come back empty (no droppable item of that type)
+
+local function money(amount)
+	return managers.experience:cash_string(amount)
+end
+
+-- Random loot drop of one type (e.g. "weapon_mods"), added to the inventory like a heist card.
+-- Returns the localized name of the item, or nil.
+local function random_drop(drop_type)
+	for _ = 1, DROP_ATTEMPTS do
+		local result = {}
+		managers.lootdrop:new_make_drop(result, { preferred_type_drop = drop_type })
+		if result.item_entry then
+			local item = tweak_data.blackmarket[drop_type][result.item_entry]
+			return item and item.name_id and managers.localization:text(item.name_id) or result.item_entry
+		end
+	end
+	return nil
+end
+
+-- Must match NEUTRAL_FILLERS in items.py.
+-- name -> function() returning the message shown to the player. Applied in the main menu only,
+-- then the game progress is saved.
+local FILLER_EFFECTS = {
+	["Spending Cash"] = function()
+		managers.money:add_to_spending(SPENDING_CASH)
+		return "+" .. money(SPENDING_CASH) .. " spending cash"
+	end,
+	["Offshore Cash"] = function()
+		managers.money:add_to_offshore(OFFSHORE_CASH)
+		return "+" .. money(OFFSHORE_CASH) .. " offshore"
+	end,
+	["XP Bundle"] = function()
+		-- One level up, whatever the current level.
+		local xp = managers.experience
+		local points = xp:reached_level_cap() and MAX_LEVEL_XP
+			or xp:next_level_data_points() - xp:next_level_data_current_points()
+		xp:add_points(points, false, true)  -- debug = true: skips the "only during a heist" check
+		return "+" .. points .. " XP"
+	end,
+	["Random Weapon Mod"] = function()
+		local name = random_drop("weapon_mods")
+		return name and ("got " .. name) or "nothing to drop"
+	end,
+}
+
+-- True for items that go through state.pending (fillers, bonuses, traps).
+function H:is_queued_item(name)
+	return FILLER_EFFECTS[name] ~= nil or BONUS_EFFECTS[name] ~= nil or TRAP_EFFECTS[name] ~= nil
+end
+
+-- Called every poll. Only acts in the main menu, once the profile is loaded: changing money or
+-- XP during a heist could be lost if the player quits.
+function H:update_fillers()
+	if not self.state or Utils:IsInHeist() then
+		return
+	end
+	if not game_state_machine or game_state_machine:current_state_name() ~= "menu_main" then
+		return
+	end
+	if not managers.savefile or managers.savefile:is_in_loading_sequence() or managers.savefile:is_active() then
+		return
+	end
+	local applied = self:consume_pending(function(item)
+		local effect = FILLER_EFFECTS[item.name]
+		if not effect then
+			return false
+		end
+		local _, message = run_effect(item.name, effect)
+		self:notify(item.name .. " (from " .. tostring(item.from) .. ")" .. (message and (": " .. message) or ""))
+		return true
+	end)
+	if applied then
+		managers.savefile:save_progress()
+	end
 end
