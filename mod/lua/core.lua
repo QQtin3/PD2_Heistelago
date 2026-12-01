@@ -26,6 +26,8 @@ local HEIST_PREFIX = "Heist: "
 local PROGRESSIVE_DIFFICULTY = "Progressive Difficulty"
 local MAX_BURST_NOTIFICATIONS = 3  -- more items than this at once: one summary message instead
 local RECENT_ITEMS = 10  -- items kept for the status screen
+local CHAT_COLOR = Color(1, 0.55, 0.15)  -- name color of "Archipelago" chat messages
+local MAX_CHAT_BACKLOG = 15  -- messages kept while no chat is available (older ones are dropped)
 
 -- Internal difficulty ID -> name shown to the player.
 local DIFFICULTY_NAMES = {
@@ -104,6 +106,7 @@ function H:new_state(seed)
 		goal = false,
 		pending = {},  -- bonuses and traps waiting to be applied: { name, from }
 		recent = {},  -- last items received, newest first: { name, from }
+		chat_backlog = {},  -- messages sent while no chat was available, posted in the next heist
 		ap = nil,  -- cached ap_file content, so locks still work when the client is closed
 	}
 end
@@ -117,6 +120,7 @@ function H:load_state(seed)
 		self.state.cleared = self.state.cleared or {}
 		self.state.pending = self.state.pending or {}
 		self.state.recent = self.state.recent or {}
+		self.state.chat_backlog = self.state.chat_backlog or {}
 	else
 		self.state = self:new_state(seed)
 	end
@@ -174,7 +178,7 @@ function H:process_new_items()
 		if item.index > self.state.applied_index then
 			self:log("Received " .. tostring(item.name) .. " from " .. tostring(item.from))
 			if BONUSES[item.name] or is_trap(item.name) then
-				-- TODO: apply effects. For now they are only queued.
+				-- Applied later by update_effects (effects.lua).
 				table.insert(self.state.pending, { name = item.name, from = item.from })
 			end
 			table.insert(self.state.recent, 1, { name = item.name, from = item.from })
@@ -283,12 +287,47 @@ function H:show_message(text)
 	QuickMenu:new("Archipelago", text, { { text = "OK", is_cancel_button = true } }, true)
 end
 
--- Short on-screen message during a heist (queued by the game if several arrive). Log only in menus.
+-- True when the heist HUD chat exists (not in menus, loading screens or the end screen).
+local function can_chat()
+	return Utils:IsInHeist() and managers.chat and managers.hud and managers.hud._hud_chat ~= nil
+end
+
+local function post_chat(text)
+	pcall(managers.chat._receive_message, managers.chat, ChatManager.GAME, "Archipelago", text, CHAT_COLOR)
+end
+
+-- Message in the in-game chat, sent as "Archipelago". Local only: never sent to other players.
+-- Without a chat (menus...), the message is saved and posted in the next heist.
 function H:notify(text)
 	self:log(text)
-	if Utils:IsInHeist() and managers.hud and managers.hud.present_mid_text then
-		pcall(managers.hud.present_mid_text, managers.hud, { title = "Archipelago", text = text, time = 4 })
+	if can_chat() then
+		post_chat(text)
+	elseif self.state then
+		local backlog = self.state.chat_backlog
+		table.insert(backlog, text)
+		while #backlog > MAX_CHAT_BACKLOG do
+			table.remove(backlog, 1)  -- drop the oldest
+			self.state.chat_backlog_dropped = (self.state.chat_backlog_dropped or 0) + 1
+		end
+		self:save_state()
 	end
+end
+
+-- Posts the saved messages once the heist chat is available.
+function H:flush_chat_backlog()
+	if not self.state or #self.state.chat_backlog == 0 or not can_chat() then
+		return
+	end
+	local dropped = self.state.chat_backlog_dropped or 0
+	if dropped > 0 then
+		post_chat(dropped .. " older message(s) skipped. See Mod Options > Archipelago.")
+	end
+	for _, text in ipairs(self.state.chat_backlog) do
+		post_chat(text)
+	end
+	self.state.chat_backlog = {}
+	self.state.chat_backlog_dropped = nil
+	self:save_state()
 end
 
 function H:difficulty_name(index)
@@ -450,6 +489,8 @@ local function on_update(t, dt)
 	if H.timer >= H.poll_interval then
 		H.timer = 0
 		H:poll()
+		H:flush_chat_backlog()
+		H:update_effects()
 	end
 end
 
@@ -457,6 +498,7 @@ end
 Hooks:Add("MenuUpdate", "Heistelago_MenuUpdate", on_update)
 Hooks:Add("GameSetupUpdate", "Heistelago_GameSetupUpdate", on_update)
 
+dofile(ModPath .. "lua/effects.lua")
 dofile(ModPath .. "lua/menu.lua")
 
 H:poll()
