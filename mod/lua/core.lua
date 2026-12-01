@@ -306,6 +306,26 @@ function H:difficulty_index(difficulty)
 	return nil
 end
 
+-- True if the job can't be started in this seed (not received, not in the seed, no AP data yet).
+-- Used by NarrativeTweakData:is_job_locked: hides the job from Crime.net and greys it out in the
+-- Contract Broker (see hooks/access.lua).
+function H:is_job_locked(job_id)
+	if ALWAYS_ALLOWED_JOBS[job_id] then
+		return false
+	end
+	if not self.ap then
+		return true
+	end
+	local name = self:heist_for_job(job_id)
+	return not name or not self:unlocked_heists()[name]
+end
+
+-- True if the difficulty ("overkill_145"...) is unlocked by Progressive Difficulty.
+function H:is_difficulty_unlocked(difficulty)
+	local index = self:difficulty_index(difficulty)
+	return index ~= nil and index <= self:difficulty_count()
+end
+
 -- Returns true, or false and a message for the player.
 function H:can_start_job(job_data)
 	local job_id = job_data and job_data.job_id
