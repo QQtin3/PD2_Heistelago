@@ -3,7 +3,7 @@
 	"description" : "PAYDAY 2 x Archipelago: heists and difficulties are unlocked by items, secured bags and completed heists send checks. Requires the PAYDAY 2 Heistelago Client from the Archipelago launcher. While enabled, the game uses a separate Archipelago profile (save097.sav): your normal profile (save098.sav) is untouched and comes back when the mod is disabled.",
 	"author" : "QQtin",
 	"contact": "dev@qqtinworks.fr",
-	"version" : "0.1.0",
+	"version" : "1.0.0",
 	"blt_version" : 2,
 	"hooks" : [
 		{ "hook_id" : "lib/managers/savefilemanager", "script_path" : "lua/hooks/savefilemanager.lua" },
