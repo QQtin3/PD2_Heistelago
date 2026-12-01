@@ -1,15 +1,15 @@
 from typing import Any, ClassVar
 
 import settings
-from BaseClasses import ItemClassification, Region, Tutorial
+from BaseClasses import Region, Tutorial
 from Options import OptionError
 from worlds.AutoWorld import WebWorld, World
 from worlds.LauncherComponents import Component, Type, components, launch
 
 from .heists import DIFFICULTIES, DLCS, HEISTS, Heist
-from .items import (BONUSES, GAME, HEIST_CLEARED, NEUTRAL_FILLERS, PROGRESSIVE_DIFFICULTY, TRAPS, Payday2Item,
+from .items import (BONUSES, GAME, NEUTRAL_FILLERS, PROGRESSIVE_DIFFICULTY, TRAPS, Payday2Item,
                     classification_of, heist_item_name, item_name_groups, item_name_to_id)
-from .locations import (LocationInfo, Payday2Location, cleared_event_name, location_name_to_id,
+from .locations import (LocationInfo, Payday2Location, location_name_to_id,
                         locations_for)
 from .options import Payday2Options
 from .rules import set_completion_condition, set_rules
@@ -71,14 +71,6 @@ class Payday2World(World):
         self.available_heists = [h for h in HEISTS if h.dlc is None or h.dlc in owned]
 
         max_diff = self.options.max_difficulty.value
-        if self.options.goal_difficulty.value > max_diff:
-            raise OptionError(f"{self.player_name}: goal_difficulty "
-                              f"({self.options.goal_difficulty.current_key}) "
-                              f"exceeds max_difficulty ({self.options.max_difficulty.current_key}).")
-        if self.options.goal_heist_count.value > len(self.available_heists):
-            raise OptionError(f"{self.player_name}: goal_heist_count "
-                              f"({self.options.goal_heist_count.value}) exceeds the number of "
-                              f"available heists ({len(self.available_heists)}).")
 
         count = min(self.options.starting_heists.value, len(self.available_heists))
         self.starting_heists = self.random.sample(self.available_heists, count)
@@ -96,12 +88,6 @@ class Payday2World(World):
         crimenet = Region("Crime.net", self.player, self.multiworld)
         for info in self.location_infos:
             crimenet.locations.append(Payday2Location(self.player, info.name, info.id, crimenet))
-        # Event locations (no ID): "heist cleared at goal difficulty", counted by the completion condition.
-        for heist in self.available_heists:
-            event = Payday2Location(self.player, cleared_event_name(heist), None, crimenet)
-            event.place_locked_item(
-                Payday2Item(HEIST_CLEARED, ItemClassification.progression, None, self.player))
-            crimenet.locations.append(event)
         menu.connect(crimenet)
         self.multiworld.regions += [menu, crimenet]
 
@@ -165,8 +151,8 @@ class Payday2World(World):
         return {
             "difficulties": [diff_id for _, diff_id in DIFFICULTIES],
             "max_difficulty": self.options.max_difficulty.value,
-            "goal_heist_count": self.options.goal_heist_count.value,
-            "goal_difficulty": self.options.goal_difficulty.value,
+            "goal_infamy": self.options.goal_infamy.value,
+            "xp_multiplier": self.options.xp_multiplier.value,
             "bag_checks": self.options.bag_checks.value,
             "heists": heists,
         }

@@ -1,4 +1,4 @@
--- Difficulty checks and goal: a contract is won when its last day ends in success.
+-- Difficulty checks: a contract is won when its last day ends in success.
 -- VictoryState sets self._success = true, then calls MissionEndState.at_enter.
 dofile(ModPath .. "lua/core.lua")
 

@@ -1,9 +1,10 @@
+import math
 from typing import TYPE_CHECKING
 
 from BaseClasses import CollectionState
 
-from .items import HEIST_CLEARED, PROGRESSIVE_DIFFICULTY, heist_item_name
-from .locations import LocationInfo, cleared_event_name
+from .items import PROGRESSIVE_DIFFICULTY, heist_item_name
+from .locations import LocationInfo
 
 if TYPE_CHECKING:
     from . import Payday2World
@@ -26,15 +27,23 @@ def set_rules(world: "Payday2World", infos: list[LocationInfo]) -> None:
         )
 
 
+# Share of the available heists the goal needs in logic (rounded up).
+GOAL_HEIST_SHARE = 0.7
+
+
+def goal_heist_count(world: "Payday2World") -> int:
+    return max(1, math.ceil(len(world.available_heists) * GOAL_HEIST_SHARE))
+
+
 def set_completion_condition(world: "Payday2World") -> None:
-    """Goal: clear goal_heist_count distinct heists at goal_difficulty or higher."""
+    """Goal: reach infamy rank goal_infamy (checked by the mod).
+    The rank depends on XP, which grows with difficulty and the heists you can play, so in logic the
+    goal needs every Progressive Difficulty and GOAL_HEIST_SHARE of the heists."""
     player = world.player
-    goal_count = world.options.goal_heist_count.value
-    goal_difficulty = world.options.goal_difficulty.value
-    for heist in world.available_heists:
-        world.get_location(cleared_event_name(heist)).access_rule = (
-            lambda state, h=heist.name: can_play(state, player, h, goal_difficulty)
-        )
+    difficulties = world.options.max_difficulty.value
+    heists = [heist_item_name(h.name) for h in world.available_heists]
+    needed = goal_heist_count(world)
     world.multiworld.completion_condition[player] = (
-        lambda state: state.has(HEIST_CLEARED, player, goal_count)
+        lambda state: state.has(PROGRESSIVE_DIFFICULTY, player, difficulties)
+        and state.has_from_list_unique(heists, player, needed)
     )

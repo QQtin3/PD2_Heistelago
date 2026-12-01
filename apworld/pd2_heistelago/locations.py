@@ -32,10 +32,6 @@ def bag_location_name(heist: Heist, day_index: int, bags: int) -> str:
     return f"{day_label(heist, day_index)} - {bags} Bags"
 
 
-def cleared_event_name(heist: Heist) -> str:
-    return f"{heist.name} - Cleared"
-
-
 def difficulty_location_name(heist: Heist, difficulty: int) -> str:
     return f"{heist.name} - {DIFFICULTIES[difficulty][0]}"
 

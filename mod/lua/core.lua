@@ -91,8 +91,8 @@ function H:new_state(seed)
 		seed = seed,
 		applied_index = -1,  -- index of the last item processed from ap_file
 		checks = {},  -- location IDs sent (append-only)
-		cleared = {},  -- heist name -> true, heists cleared at goal difficulty or higher
-		goal = false,
+		cleared = {},  -- heist name -> true, heists won at least once (shown on the status screen)
+		goal = false,  -- infamy goal reached (see check_goal)
 		pending = {},  -- bonuses and traps waiting to be applied: { name, from }
 		recent = {},  -- last items received, newest first: { name, from }
 		chat_backlog = {},  -- messages sent while no chat was available, posted in the next heist
@@ -408,15 +408,6 @@ function H:difficulty_name(index)
 	return DIFFICULTY_NAMES[id] or tostring(id)
 end
 
-local function count_keys(t)
-	local count = 0
-	for _ in pairs(t or {}) do
-		count = count + 1
-	end
-	return count
-end
-
--- Text of the status screen (Mod Options > Archipelago).
 -- Profile in use (see hooks/savefilemanager.lua): Archipelago runs on its own save slot.
 function H:profile_text()
 	local slot = SavefileManager and SavefileManager.PROGRESS_SLOT
@@ -427,6 +418,7 @@ function H:profile_text()
 	return "Profile: NORMAL profile (" .. file .. ") - the Archipelago profile is not active!"
 end
 
+-- Text of the status screen (Mod Options > Archipelago).
 function H:status_text()
 	local slot_data = self:slot_data()
 	if not slot_data then
@@ -446,9 +438,10 @@ function H:status_text()
 	local unlocked_diff = self:difficulty_count()
 	add("Difficulty: up to " .. self:difficulty_name(unlocked_diff)
 		.. "  (max " .. self:difficulty_name(slot_data.max_difficulty) .. ")")
-	add("Goal: " .. count_keys(self.state.cleared) .. "/" .. slot_data.goal_heist_count
-		.. " heists cleared on " .. self:difficulty_name(slot_data.goal_difficulty) .. " or higher"
+	add("Goal: infamy " .. self:infamy_rank() .. "/" .. tostring(slot_data.goal_infamy)
+		.. "  (level " .. managers.experience:current_level() .. ")"
 		.. (self.state.goal and "  - DONE!" or ""))
+	add("XP multiplier: x" .. self:xp_multiplier())
 	add("Checks sent: " .. #self.state.checks)
 	add("")
 
@@ -553,20 +546,35 @@ function H:on_heist_completed(job_id, difficulty)
 		self:notify(name .. " cleared on " .. self:difficulty_name(index) .. " - " .. sent .. " check(s) sent!")
 	end
 
-	local slot_data = self:slot_data()
-	if index >= slot_data.goal_difficulty then
+	if not self.state.cleared[name] then
 		self.state.cleared[name] = true
-		local count = 0
-		for _ in pairs(self.state.cleared) do
-			count = count + 1
-		end
-		self:log("Goal progress: " .. count .. "/" .. slot_data.goal_heist_count)
-		if count >= slot_data.goal_heist_count and not self.state.goal then
-			self.state.goal = true
-			self:notify("GOAL REACHED! Congratulations!")
-		end
+		self:save_state()
+	end
+end
+
+-- --- Goal ----------------------------------------------------------------------------------------
+
+function H:infamy_rank()
+	return managers.experience and managers.experience:current_rank() or 0
+end
+
+-- Heist XP multiplier of the seed (YAML xp_multiplier), applied in hooks/experience.lua.
+function H:xp_multiplier()
+	local slot_data = self:slot_data()
+	return slot_data and tonumber(slot_data.xp_multiplier) or 1
+end
+
+-- Called every poll: the goal is reached once the player's infamy rank hits goal_infamy.
+function H:check_goal()
+	local slot_data = self:slot_data()
+	if not self.state or self.state.goal or not slot_data or not slot_data.goal_infamy then
+		return
+	end
+	if self:infamy_rank() >= slot_data.goal_infamy then
+		self.state.goal = true
 		self:save_state()
 		self:write_game_file()
+		self:notify("GOAL REACHED: infamy " .. slot_data.goal_infamy .. "! Congratulations!")
 	end
 end
 
@@ -578,6 +586,7 @@ local function on_update(t, dt)
 		H.timer = 0
 		H:poll()
 		H:write_dlc_file()
+		H:check_goal()
 		H:flush_chat_backlog()
 		H:update_fillers()
 		H:update_effects()

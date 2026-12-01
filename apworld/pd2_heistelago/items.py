@@ -12,8 +12,6 @@ BASE_ID = 0x5D2_0000
 #   1200..1299  bonuses
 #   1300..1399  traps
 PROGRESSIVE_DIFFICULTY = "Progressive Difficulty"
-# Event item (no ID, never sent over the network): one per heist cleared at goal difficulty.
-HEIST_CLEARED = "Heist Cleared"
 
 NEUTRAL_FILLERS = (
     "Spending Cash",

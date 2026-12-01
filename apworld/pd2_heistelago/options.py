@@ -43,18 +43,22 @@ class MaxDifficulty(Difficulty):
     default = Difficulty.option_overkill
 
 
-class GoalHeistCount(Range):
-    """Number of distinct heists to complete (at Goal Difficulty or higher) to win."""
-    display_name = "Goal Heist Count"
+class GoalInfamy(Range):
+    """Infamy rank to reach to win. Each rank needs level 100 (23.3M XP), then going infamous.
+    With the default XP Multiplier (10), infamy 5 takes roughly 20-25 hours."""
+    display_name = "Goal Infamy Rank"
     range_start = 1
-    range_end = 100
+    range_end = 25
     default = 5
 
 
-class GoalDifficulty(Difficulty):
-    """Minimum difficulty for a heist completion to count towards the goal. Must not exceed Max Difficulty."""
-    display_name = "Goal Difficulty"
-    default = Difficulty.option_overkill
+class XPMultiplier(Range):
+    """Multiplies the XP earned in heists (not XP Bundle items). Without it (1), infamy 1 alone takes
+    40-50 hours. Raise it for a shorter game, lower it for a longer one."""
+    display_name = "XP Multiplier"
+    range_start = 1
+    range_end = 50
+    default = 10
 
 
 class BagChecks(Choice):
@@ -79,7 +83,7 @@ class Payday2Options(PerGameCommonOptions):
     owned_dlc: OwnedDLC
     starting_heists: StartingHeists
     max_difficulty: MaxDifficulty
-    goal_heist_count: GoalHeistCount
-    goal_difficulty: GoalDifficulty
+    goal_infamy: GoalInfamy
+    xp_multiplier: XPMultiplier
     bag_checks: BagChecks
     trap_percentage: TrapPercentage
