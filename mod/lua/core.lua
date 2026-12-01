@@ -30,6 +30,7 @@ local PROGRESSIVE_DIFFICULTY = "Progressive Difficulty"
 local MAX_BURST_NOTIFICATIONS = 3  -- more items than this at once: one summary message instead
 local RECENT_ITEMS = 10  -- items kept for the status screen
 local CHAT_COLOR = Color(1, 0.55, 0.15)  -- name color of "Archipelago" chat messages
+local ARCHIPELAGO_PROGRESS_SLOT = 97  -- must match hooks/savefilemanager.lua
 local MAX_CHAT_BACKLOG = 15  -- messages kept while no chat is available (older ones are dropped)
 
 -- Internal difficulty ID -> name shown to the player.
@@ -416,16 +417,28 @@ local function count_keys(t)
 end
 
 -- Text of the status screen (Mod Options > Archipelago).
+-- Profile in use (see hooks/savefilemanager.lua): Archipelago runs on its own save slot.
+function H:profile_text()
+	local slot = SavefileManager and SavefileManager.PROGRESS_SLOT
+	local file = slot and string.format("save%03d.sav", slot) or "unknown"
+	if slot == ARCHIPELAGO_PROGRESS_SLOT then
+		return "Profile: Archipelago (" .. file .. ")"
+	end
+	return "Profile: NORMAL profile (" .. file .. ") - the Archipelago profile is not active!"
+end
+
 function H:status_text()
 	local slot_data = self:slot_data()
 	if not slot_data then
-		return "No Archipelago data yet.\nStart the PAYDAY2 Heistelago Client from the Archipelago launcher and connect."
+		return self:profile_text() .. "\n\nNo Archipelago data yet.\n"
+			.. "Start the PAYDAY2 Heistelago Client from the Archipelago launcher and connect."
 	end
 	local lines = {}
 	local function add(line)
 		table.insert(lines, line)
 	end
 
+	add(self:profile_text())
 	add("Client: " .. (self.connected and "connected" or "NOT connected (using last known data)"))
 	add("Slot: " .. tostring(self.ap.slot))
 	add("")
