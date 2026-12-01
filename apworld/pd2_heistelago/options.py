@@ -4,12 +4,19 @@ from Options import Choice, OptionSet, PerGameCommonOptions, Range
 
 from .heists import DLC_NAMES
 
+ALL_DLC = "All DLC"
+
 
 class OwnedDLC(OptionSet):
-    """DLCs you own. Heists from DLCs not listed here get no locations."""
+    """DLCs you own. Heists from DLCs not listed here get no locations.
+    "All DLC" selects every DLC. The client command /dlc prints the list PAYDAY 2 detected."""
     display_name = "Owned DLC"
-    valid_keys = sorted(DLC_NAMES)
+    valid_keys = [ALL_DLC] + sorted(DLC_NAMES)
     default = frozenset()
+
+    def owned(self) -> frozenset[str]:
+        """Owned DLC names, with "All DLC" expanded."""
+        return DLC_NAMES if ALL_DLC in self.value else frozenset(self.value)
 
 
 class StartingHeists(Range):

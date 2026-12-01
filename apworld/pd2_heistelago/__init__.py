@@ -6,7 +6,7 @@ from Options import OptionError
 from worlds.AutoWorld import WebWorld, World
 from worlds.LauncherComponents import Component, Type, components, launch
 
-from .heists import DIFFICULTIES, HEISTS, Heist
+from .heists import DIFFICULTIES, DLCS, HEISTS, Heist
 from .items import (BONUSES, GAME, HEIST_CLEARED, NEUTRAL_FILLERS, PROGRESSIVE_DIFFICULTY, TRAPS, Payday2Item,
                     classification_of, heist_item_name, item_name_groups, item_name_to_id)
 from .locations import (LocationInfo, Payday2Location, cleared_event_name, location_name_to_id,
@@ -67,7 +67,7 @@ class Payday2World(World):
     location_infos: list[LocationInfo]
 
     def generate_early(self) -> None:
-        owned = self.options.owned_dlc.value
+        owned = self.options.owned_dlc.owned()
         self.available_heists = [h for h in HEISTS if h.dlc is None or h.dlc in owned]
 
         max_diff = self.options.max_difficulty.value
@@ -141,6 +141,7 @@ class Payday2World(World):
         heists: dict[str, dict[str, Any]] = {
             h.name: {
                 "job_ids": list(h.job_ids),
+                "dlc": DLCS[h.dlc] if h.dlc else None,  # game DLC ID, None = base game
                 "levels": [list(d.level_ids) for d in h.days],  # per day, all levels that can be played
                 "difficulty_locations": [],  # location IDs, index = difficulty (Normal first)
                 "bag_locations": {},  # level_id -> [[bags, location ID], ...], lowest threshold first

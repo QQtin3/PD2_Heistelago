@@ -11,6 +11,9 @@ Heistelago = {
 	game_file = SavePath .. "game_to_ap.json",  -- written here, read by the client
 	-- Mod's own save: applied items, sent checks, cleared heists... (per seed).
 	state_file = SavePath .. "heistelago_state.json",
+	-- DLC ownership, read by the client's /dlc command to build the YAML owned_dlc option.
+	dlc_file = SavePath .. "heistelago_dlc.json",
+	dlc_written = false,  -- dlc_file written for this game start
 	poll_interval = 1,  -- seconds between two reads of ap_file
 
 	ap = nil,  -- last ap_to_game.json content with connected = true (or cached copy)
@@ -146,6 +149,7 @@ function H:poll()
 		if changed then
 			self.state.ap = data
 			self:process_new_items()
+			self:warn_unplayable_heists()
 			self:save_state()
 		end
 	elseif not self.state then
@@ -190,6 +194,68 @@ end
 
 function H:slot_data()
 	return self.ap and self.ap.slot_data
+end
+
+-- --- DLC -----------------------------------------------------------------------------------------
+
+-- DLC ID -> owned, for every DLC a contract needs. Same check as Crime.net uses to lock contracts,
+-- so a DLC unlocked by any means (purchase, free, unlocker) counts as owned. nil if not ready yet.
+function H:owned_dlc()
+	if not managers.dlc or not tweak_data or not tweak_data.narrative then
+		return nil
+	end
+	local result = {}
+	for _, job in pairs(tweak_data.narrative.jobs) do
+		if job.dlc and result[job.dlc] == nil then
+			result[job.dlc] = managers.dlc:is_dlc_unlocked(job.dlc) and true or false
+		end
+	end
+	return result
+end
+
+-- Writes dlc_file once per game start (any seed, even without the client).
+function H:write_dlc_file()
+	if self.dlc_written or Utils:IsInHeist() then
+		return
+	end
+	local dlc = self:owned_dlc()
+	if not dlc then
+		return
+	end
+	local owned, not_owned = {}, {}
+	for id, has in pairs(dlc) do
+		table.insert(has and owned or not_owned, id)
+	end
+	table.sort(owned)
+	table.sort(not_owned)
+	write_json(self.dlc_file, { owned = owned, not_owned = not_owned })
+	self.dlc_written = true
+end
+
+-- Heists of the seed that need a DLC the player doesn't own (wrong owned_dlc in the YAML), sorted.
+function H:unplayable_heists()
+	local result = {}
+	local slot_data = self:slot_data()
+	for name, heist in pairs(slot_data and slot_data.heists or {}) do
+		if heist.dlc and managers.dlc and not managers.dlc:is_dlc_unlocked(heist.dlc) then
+			table.insert(result, name)
+		end
+	end
+	table.sort(result)
+	return result
+end
+
+-- Once per seed: warn if the seed has heists the player can't start.
+function H:warn_unplayable_heists()
+	if self.state.dlc_warned then
+		return
+	end
+	local heists = self:unplayable_heists()
+	if #heists > 0 then
+		self:notify("WARNING: your seed has " .. #heists .. " heist(s) from DLC you don't own: "
+			.. table.concat(heists, ", ") .. ". Check owned_dlc in your YAML (client command /dlc).")
+	end
+	self.state.dlc_warned = true
 end
 
 -- Heist name -> slot_data entry for a job_id, or nil if the job is not an AP heist.
@@ -367,6 +433,10 @@ function H:status_text()
 	table.sort(locked)
 	add("Unlocked heists (" .. #unlocked .. "): " .. table.concat(unlocked, ", "))
 	add("Locked heists (" .. #locked .. "): " .. (#locked > 0 and table.concat(locked, ", ") or "none"))
+	local unplayable = self:unplayable_heists()
+	if #unplayable > 0 then
+		add("DLC NOT OWNED, can't be played (" .. #unplayable .. "): " .. table.concat(unplayable, ", "))
+	end
 	add("")
 
 	local pending = {}
@@ -474,6 +544,7 @@ local function on_update(t, dt)
 	if H.timer >= H.poll_interval then
 		H.timer = 0
 		H:poll()
+		H:write_dlc_file()
 		H:flush_chat_backlog()
 		H:update_fillers()
 		H:update_effects()

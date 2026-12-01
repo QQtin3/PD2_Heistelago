@@ -21,6 +21,12 @@ ap_to_game.json (written by this client, read by the mod):
     The mod remembers the last `index` it applied (in its own save, per seed), so
     consumables and traps are never applied twice.
 
+heistelago_dlc.json (written by the mod at each game start, read by /dlc and on connect):
+    {
+      "owned": ["big_bank", "pd2_clan", ...],      # game DLC IDs a contract needs, unlocked
+      "not_owned": ["kenaz", ...]                   # same, locked
+    }
+
 game_to_ap.json (written by the mod, read by this client):
     {
       "seed": "12345678901234567890",          # seed the checks belong to
@@ -43,20 +49,36 @@ from CommonClient import (ClientCommandProcessor, CommonContext, get_base_parser
                           handle_url_arg, logger, server_loop)
 from NetUtils import ClientStatus
 
+from .heists import DLCS
 from .items import GAME, item_name_to_id
+from .options import ALL_DLC
 
 AP_TO_GAME = "ap_to_game.json"
 GAME_TO_AP = "game_to_ap.json"
+DLC_FILE = "heistelago_dlc.json"
 POLL_INTERVAL = 1.0  # seconds between two file exchanges
 
 # Reverse lookup to write readable item names for the mod.
 item_id_to_name: dict[int, str] = {item_id: name for name, item_id in item_name_to_id.items()}
+# Game DLC ID -> display name used by the owned_dlc YAML option.
+dlc_id_to_name: dict[str, str] = {dlc_id: name for name, dlc_id in DLCS.items()}
 
 
 def exchange_folder() -> Path:
     """Folder shared with the mod, read from host.yaml (payday2_options.save_folder)."""
     from . import Payday2World  # imported here to avoid a circular import with __init__.py
     return Path(Payday2World.settings.save_folder)
+
+
+def read_owned_dlc() -> set[str] | None:
+    """Game DLC IDs the player owns, from the file the mod writes. None if the game never wrote it."""
+    try:
+        data = json.loads((exchange_folder() / DLC_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    owned = data.get("owned")
+    # The Lua JSON encoder writes an empty table as {} instead of [].
+    return set(owned) if isinstance(owned, list) else set()
 
 
 def write_json_atomic(path: Path, data: Any) -> None:
@@ -78,6 +100,18 @@ class Payday2CommandProcessor(ClientCommandProcessor):
         else:
             state = "NOT FOUND, set payday2_options.save_folder in host.yaml"
         self.output(f"Exchange folder: {folder} ({state})")
+
+    def _cmd_dlc(self) -> None:
+        """Show the owned_dlc line to put in your YAML, from the DLC PAYDAY 2 says you own."""
+        owned = read_owned_dlc()
+        if owned is None:
+            self.output(f"No {DLC_FILE} yet: start PAYDAY 2 once with the Heistelago mod, then retry.")
+            return
+        names = sorted(dlc_id_to_name[dlc_id] for dlc_id in owned if dlc_id in dlc_id_to_name)
+        if len(names) == len(dlc_id_to_name):
+            names = [ALL_DLC]
+        self.output("Put this in your YAML (PAYDAY2 Heistelago section):")
+        self.output(f"  owned_dlc: {json.dumps(names)}")
 
 
 class Payday2Context(CommonContext):
@@ -104,6 +138,19 @@ class Payday2Context(CommonContext):
         if cmd == "Connected":
             self.slot_data = args.get("slot_data", {})
             self.last_read_mtime = None  # re-read the game's file for this seed
+            self.check_dlc()
+
+    def check_dlc(self) -> None:
+        """Warn if the seed has heists from DLC the game says the player doesn't own."""
+        owned = read_owned_dlc()
+        if owned is None:
+            return  # game never started with the mod: nothing to compare with
+        missing = sorted(name for name, heist in self.slot_data.get("heists", {}).items()
+                         if heist.get("dlc") and heist["dlc"] not in owned)
+        if missing:
+            logger.warning(f"Your seed has {len(missing)} heist(s) from DLC PAYDAY 2 says you don't own: "
+                           f"{', '.join(missing)}. They can't be played. Use /dlc to get the right "
+                           f"owned_dlc for your YAML.")
 
     async def disconnect(self, allow_autoreconnect: bool = False) -> None:
         self.slot_data = {}
