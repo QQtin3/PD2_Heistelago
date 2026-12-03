@@ -37,6 +37,7 @@ TRAPS = (
     "Jammed Drill Trap",
     "Empty Magazine Trap",
     "Flashbang Trap",
+    "Smoke Trap",
 )
 
 

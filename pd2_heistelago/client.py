@@ -16,10 +16,13 @@ ap_to_game.json (written by this client, read by the mod):
         {"index": 0, "id": 97648641, "name": "Heist: Bank Heist", "from": "Player2"},
         ...
       ],
-      "checked_locations": [97648640, ...]     # already checked on the server
+      "checked_locations": [97648640, ...],    # already checked on the server
+      "applied_index": 41                      # last item index the mod applied, from the server
     }
     The mod remembers the last `index` it applied (in its own save, per seed), so
-    consumables and traps are never applied twice.
+    consumables and traps are never applied twice. That index is also saved on the
+    server (data storage), so a lost mod save doesn't apply every item again: the mod
+    then rebuilds its state from `applied_index` and `checked_locations`.
 
 heistelago_dlc.json (written by the mod at each game start, read by /dlc and on connect):
     {
@@ -31,7 +34,8 @@ game_to_ap.json (written by the mod, read by this client):
     {
       "seed": "12345678901234567890",          # seed the checks belong to
       "checks": [97648640, 97648652],          # append-only list of location IDs
-      "goal": false                            # true once the goal is reached
+      "goal": false,                           # true once the goal is reached
+      "applied_index": 41                      # last item index applied, saved on the server
     }
     The file is ignored if `seed` does not match the connected seed, so checks from
     a previous seed are never sent to a new one.
@@ -125,6 +129,13 @@ class Payday2Context(CommonContext):
         self.slot_data: dict[str, Any] = {}
         self.last_written: str | None = None  # last ap_to_game.json content, to skip useless writes
         self.last_read_mtime: float | None = None  # last game_to_ap.json modification time read
+        # Last item index the mod applied, as saved on the server. None until the server answered.
+        self.applied_index: int | None = None
+
+    @property
+    def applied_index_key(self) -> str:
+        """Data storage key of the applied item index, one per slot."""
+        return f"pd2_heistelago_applied_index_{self.team}_{self.slot}"
 
     async def server_auth(self, password_requested: bool = False) -> None:
         """Called when the server asks who we are: ask for the slot name if needed, then connect."""
@@ -138,7 +149,15 @@ class Payday2Context(CommonContext):
         if cmd == "Connected":
             self.slot_data = args.get("slot_data", {})
             self.last_read_mtime = None  # re-read the game's file for this seed
+            self.applied_index = None
+            # Ask the server for the applied item index (answer: "Retrieved" below).
+            Utils.async_start(self.send_msgs([{"cmd": "Get", "keys": [self.applied_index_key]}]))
             self.check_dlc()
+        elif cmd == "Retrieved":
+            keys = args.get("keys", {})
+            if self.applied_index_key in keys:
+                value = keys[self.applied_index_key]
+                self.applied_index = value if isinstance(value, int) else -1
 
     def check_dlc(self) -> None:
         """Warn if the seed has heists from DLC the game says the player doesn't own."""
@@ -154,6 +173,7 @@ class Payday2Context(CommonContext):
 
     async def disconnect(self, allow_autoreconnect: bool = False) -> None:
         self.slot_data = {}
+        self.applied_index = None
         await super().disconnect(allow_autoreconnect)
 
     def run_gui(self) -> None:
@@ -173,8 +193,9 @@ class Payday2Context(CommonContext):
 
     @property
     def is_connected(self) -> bool:
-        """True once connected to a slot and slot_data has been received."""
-        return self.slot is not None and bool(self.slot_data)
+        """True once connected to a slot, with slot_data and the applied item index received.
+        The mod must not see the items before the index, or a lost mod save would apply them all again."""
+        return self.slot is not None and bool(self.slot_data) and self.applied_index is not None
 
     def build_ap_to_game(self) -> dict[str, Any]:
         """Content of ap_to_game.json (format described at the top of this file)."""
@@ -201,6 +222,7 @@ class Payday2Context(CommonContext):
             ],
             # Set kept up to date by CommonContext; sorted() turns it into a list (JSON has no sets).
             "checked_locations": sorted(self.checked_locations),
+            "applied_index": self.applied_index,
         }
 
     def write_game_file(self, folder: Path) -> None:
@@ -240,6 +262,12 @@ class Payday2Context(CommonContext):
             # send_msgs takes a list of messages; each message is a dict with a "cmd" key
             # (Archipelago network protocol). LocationChecks = "these locations were checked".
             await self.send_msgs([{"cmd": "LocationChecks", "locations": sorted(new_checks)}])
+        # Save the mod's applied item index on the server ("max": it never goes back).
+        applied = data.get("applied_index")
+        if isinstance(applied, int) and applied > self.applied_index:
+            self.applied_index = applied
+            await self.send_msgs([{"cmd": "Set", "key": self.applied_index_key, "default": -1,
+                                   "want_reply": False, "operations": [{"operation": "max", "value": applied}]}])
         # Tell the server the goal is reached (once).
         if data.get("goal") and not self.finished_game:
             # StatusUpdate with CLIENT_GOAL = "this slot has completed its goal".

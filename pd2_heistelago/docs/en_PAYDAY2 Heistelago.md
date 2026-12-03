@@ -7,10 +7,10 @@ other heist is unlocked by its own item (`Heist: Bank Heist`...), and each Progr
 unlocks the next difficulty, up to Death Sentence. Locked heists are hidden from Crime.net and
 greyed out in the Contract Broker, and only unlocked difficulties can be picked.
 
-Other items are fillers (spending cash, offshore cash, XP, weapon mods), bonuses for your next
+Other items are fillers (spending cash, offshore cash, XP, weapon mods), bonuses for your current or next
 heist (keycard, body bag, extra pager, faster interactions, extra deployable, extra down, bags
 thrown further) and traps (slower interactions, dropped bag, lost pager or an instant assault,
-jammed drill, empty magazine, flashbang).
+jammed drill, empty magazine, flashbang, smoke).
 
 ## What is considered a location check?
 

@@ -101,6 +101,7 @@ function H:new_state(seed)
 end
 
 -- Load the state from disk. With a seed, a state from another seed is discarded.
+-- Returns true if a saved state was loaded, false if a fresh one was created.
 function H:load_state(seed)
 	local saved = read_json(self.state_file)
 	if saved and (seed == nil or saved.seed == seed) then
@@ -110,8 +111,33 @@ function H:load_state(seed)
 		self.state.pending = self.state.pending or {}
 		self.state.recent = self.state.recent or {}
 		self.state.chat_backlog = self.state.chat_backlog or {}
-	else
-		self.state = self:new_state(seed)
+		return true
+	end
+	self.state = self:new_state(seed)
+	return false
+end
+
+-- Fresh state for a seed already in progress (state file deleted, mod reinstalled...): rebuild it
+-- from the server, so items already applied are not applied twice.
+--   applied_index: last item index the mod applied, saved on the server by the client.
+--   checked_locations: checks sent, also used to rebuild the cleared heists.
+function H:restore_state(data)
+	self.state.applied_index = tonumber(data.applied_index) or -1
+	local checked = {}
+	for _, id in ipairs(data.checked_locations or {}) do
+		table.insert(self.state.checks, id)
+		checked[id] = true
+	end
+	local slot_data = data.slot_data or {}
+	for name, heist in pairs(slot_data.heists or {}) do
+		local normal = heist.difficulty_locations and heist.difficulty_locations[1]
+		if normal and checked[normal] then
+			self.state.cleared[name] = true
+		end
+	end
+	if self.state.applied_index >= 0 or #self.state.checks > 0 then
+		self:log("State restored from the server: " .. (self.state.applied_index + 1) .. " item(s) already applied, "
+			.. #self.state.checks .. " check(s) sent")
 	end
 end
 
@@ -129,6 +155,7 @@ function H:write_game_file()
 		seed = self.state.seed,
 		checks = self.state.checks,
 		goal = self.state.goal,
+		applied_index = self.state.applied_index,
 	})
 end
 
@@ -142,7 +169,9 @@ function H:poll()
 		-- New seed (or first poll): load the matching state, or start a fresh one.
 		local reloaded = false
 		if not self.state or self.state.seed ~= data.seed then
-			self:load_state(data.seed)
+			if not self:load_state(data.seed) then
+				self:restore_state(data)
+			end
 			reloaded = true
 		end
 		local changed = reloaded or self.ap == nil or #(data.items or {}) ~= #(self.ap.items or {})
@@ -152,6 +181,7 @@ function H:poll()
 			self:process_new_items()
 			self:warn_unplayable_heists()
 			self:save_state()
+			self:write_game_file()  -- applied_index, saved on the server by the client
 		end
 	elseif not self.state then
 		-- Client closed or not connected yet: use the last known data from the save.

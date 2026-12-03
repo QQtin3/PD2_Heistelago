@@ -37,11 +37,11 @@ restart needed.
 - **Progressive Difficulty:** each one unlocks the next difficulty (Normal → Hard → ... → Death Sentence).
 - **Fillers:** Spending Cash, Offshore Cash, XP Bundle (one level's worth of XP), Random Weapon Mod.
   Applied in the main menu, then the game saves.
-- **Bonuses** (applied when you spawn in your next heist): Keycard, Body Bag, Extra Pager,
+- **Bonuses** (applied right away during a heist, or when you spawn in your next one): Keycard, Body Bag, Extra Pager,
   Nimble Fingers (faster interactions), Free Deployable, Extra Down, Throwing Arm (bags thrown further).
 - **Traps** (applied during a heist, with a different effect in stealth and loud): Sweaty Hands
   (slower interactions), Dropped Bag, Lost Pager (one pager less / an assault right now),
-  Jammed Drill, Empty Magazine, Flashbang.
+  Jammed Drill, Empty Magazine, Flashbang, Smoke.
 
 All Archipelago messages (items received, checks sent, traps...) show in the in-game chat as
 "Archipelago". Messages received in menus are posted at the start of your next heist.
@@ -50,7 +50,7 @@ All Archipelago messages (items received, checks sent, traps...) show in the in-
 
 Reach the infamy rank set by `goal_infamy` (default **5**). Each rank needs level 100, then going
 infamous. To keep a run around **20-25 hours**, heist XP is multiplied by `xp_multiplier`
-(default **×10**). In logic, the goal needs every Progressive Difficulty and 70% of the
+(default **×10**). In logic, the goal needs every Progressive Difficulty and half of the
 available heists.
 
 ### What the mod changes in the game
@@ -107,7 +107,7 @@ More details: [`setup_en.md`](pd2_heistelago/docs/setup_en.md).
 | Option | Default | Description |
 |---|---|---|
 | `owned_dlc` | none | DLC you own. Heists from other DLC are left out. "All DLC" selects everything. |
-| `starting_heists` | 5 | Heists unlocked at the start (1-10). |
+| `starting_heists` | 8 | Heists unlocked at the start (1-15), heists with bag checks first. |
 | `max_difficulty` | Overkill | Highest difficulty that gives checks; also the number of Progressive Difficulty items. |
 | `goal_infamy` | 5 | Infamy rank to reach to win (1-25). |
 | `xp_multiplier` | 10 | Multiplies heist XP (1-50). |

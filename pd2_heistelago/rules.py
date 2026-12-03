@@ -28,7 +28,7 @@ def set_rules(world: "Payday2World", infos: list[LocationInfo]) -> None:
 
 
 # Share of the available heists the goal needs in logic (rounded up).
-GOAL_HEIST_SHARE = 0.7
+GOAL_HEIST_SHARE = 0.5
 
 
 def goal_heist_count(world: "Payday2World") -> int:

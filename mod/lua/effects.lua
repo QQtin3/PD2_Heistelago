@@ -1,6 +1,6 @@
 -- Filler, bonus and trap effects. Fillers are applied in the main menu (see update_fillers).
--- Bonuses waiting in state.pending are applied once, when the player spawns in an AP heist.
--- Bonuses received later during that heist wait for the next one.
+-- Bonuses waiting in state.pending are applied as soon as the player is alive in an AP heist,
+-- including bonuses received during that heist.
 -- Traps are applied at the next valid moment of a heist (each one decides, see TRAP_EFFECTS).
 -- Effects only last for the current level: PAYDAY 2 rebuilds the Lua state and tweak_data on each
 -- level load, so nothing needs to be reverted.
@@ -12,11 +12,12 @@ local MIN_INTERACTION_MULT = 0.5  -- stacked Nimble Fingers never go below this
 local SWEATY_MULT = 1.5  -- interaction time multiplier while Sweaty Hands is active
 local SWEATY_DURATION = 60
 local THROW_MULT = 1.5  -- bag throw distance multiplier per Throwing Arm
+local SMOKE_DURATION = 15  -- seconds the Smoke Trap cloud lasts
 local KEYCARD = "bank_manager_key"  -- tweak_data.equipments.specials ID of the keycard
 
 -- Effects of the current level. Reset with the Lua state on every level load.
 H.run = {
-	started = false,  -- bonuses already applied in this level
+	started = false,  -- a live player was seen in this level (spawn_t is set)
 	spawn_t = nil,  -- game time of the first frame with a live player
 	interaction_mult = 1,  -- Nimble Fingers
 	sweaty_until = 0,  -- game time when Sweaty Hands ends
@@ -190,6 +191,14 @@ local TRAP_EFFECTS = {
 		unit:character_damage():on_flashbanged(1)  -- ringing ears
 		return "flashbang!"
 	end,
+	["Smoke Trap"] = function(unit)
+		-- Stealth and loud alike. Same smoke grenade the police throws
+		-- (GroupAIStateBase:detonate_smoke_grenade), at the player's feet. Also synced to other peers,
+		-- so it will keep working in multiplayer.
+		local pos = unit:position()
+		managers.groupai:state():detonate_smoke_grenade(pos, pos, SMOKE_DURATION, false)
+		return "smoke at your feet!"
+	end,
 }
 
 -- --- Update --------------------------------------------------------------------------------------
@@ -238,16 +247,18 @@ function H:update_effects()
 	if not self.run.started then
 		self.run.started = true
 		self.run.spawn_t = t
-		self:consume_pending(function(item)
-			local effect = BONUS_EFFECTS[item.name]
-			if not effect then
-				return false
-			end
-			local _, message = run_effect(item.name, effect, unit)
-			self:notify("Bonus " .. item.name .. (message and (": " .. message) or ""))
-			return true
-		end)
 	end
+
+	-- Bonuses: right away, including those received during the heist.
+	self:consume_pending(function(item)
+		local effect = BONUS_EFFECTS[item.name]
+		if not effect then
+			return false
+		end
+		local _, message = run_effect(item.name, effect, unit)
+		self:notify("Bonus " .. item.name .. (message and (": " .. message) or ""))
+		return true
+	end)
 
 	if t - self.run.spawn_t < TRAP_GRACE then
 		return

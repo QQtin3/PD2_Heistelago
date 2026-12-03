@@ -20,11 +20,12 @@ class OwnedDLC(OptionSet):
 
 
 class StartingHeists(Range):
-    """Number of heists unlocked at the start."""
+    """Number of heists unlocked at the start. Heists with bag checks are picked first,
+    so the first heists you play have more than one check."""
     display_name = "Starting Heists"
     range_start = 1
-    range_end = 10
-    default = 5
+    range_end = 15
+    default = 8
 
 
 class Difficulty(Choice):

@@ -72,16 +72,26 @@ class Payday2World(World):
 
         max_diff = self.options.max_difficulty.value
 
-        count = min(self.options.starting_heists.value, len(self.available_heists))
-        self.starting_heists = self.random.sample(self.available_heists, count)
+        bag_checks = self.options.bag_checks.value
+        self.starting_heists = self.pick_starting_heists(bag_checks)
         for heist in self.starting_heists:
             self.multiworld.push_precollected(self.create_item(heist_item_name(heist.name)))
 
-        bag_checks = self.options.bag_checks.value
         self.location_infos = [
             info for heist in self.available_heists
             for info in locations_for(heist, max_diff, bag_checks)
         ]
+
+    def pick_starting_heists(self, bag_checks: int) -> list[Heist]:
+        """Random starting heists. Heists with bag checks come first, so sphere 1 has more than
+        one location per heist; heists without bags only fill the remaining slots."""
+        count = min(self.options.starting_heists.value, len(self.available_heists))
+        with_bags = [h for h in self.available_heists
+                     if bag_checks and any(day.bag_thresholds for day in h.days)]
+        without_bags = [h for h in self.available_heists if h not in with_bags]
+        picked = self.random.sample(with_bags, min(count, len(with_bags)))
+        picked += self.random.sample(without_bags, count - len(picked))
+        return picked
 
     def create_regions(self) -> None:
         menu = Region("Menu", self.player, self.multiworld)
