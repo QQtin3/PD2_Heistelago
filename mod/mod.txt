@@ -19,6 +19,8 @@
 		{ "hook_id" : "lib/managers/lootmanager", "script_path" : "lua/hooks/lootmanager.lua" },
 		{ "hook_id" : "lib/states/missionendstate", "script_path" : "lua/hooks/missionendstate.lua" },
 		{ "hook_id" : "lib/managers/experiencemanager", "script_path" : "lua/hooks/experience.lua" },
+		{ "hook_id" : "lib/managers/moneymanager", "script_path" : "lua/hooks/moneymanager.lua" },
+		{ "hook_id" : "lib/tweak_data/infamytweakdata", "script_path" : "lua/hooks/moneymanager.lua" },
 		{ "hook_id" : "lib/units/interactions/interactionext", "script_path" : "lua/hooks/effects.lua" },
 		{ "hook_id" : "lib/managers/group_ai_states/groupaistatebase", "script_path" : "lua/hooks/effects.lua" },
 		{ "hook_id" : "lib/units/props/timergui", "script_path" : "lua/hooks/effects.lua" },

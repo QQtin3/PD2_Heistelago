@@ -49,7 +49,7 @@ All Archipelago messages (items received, checks sent, traps...) show in the in-
 ### Goal
 
 Reach the infamy rank set by `goal_infamy` (default **5**). Each rank needs level 100, then going
-infamous. To keep a run around **20-25 hours**, heist XP is multiplied by `xp_multiplier`
+infamous, which costs **20M** offshore instead of 200M. To keep a run around **20-25 hours**, heist XP is multiplied by `xp_multiplier`
 (default **×10**). In logic, the goal needs every Progressive Difficulty and half of the
 available heists.
 

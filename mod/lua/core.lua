@@ -11,12 +11,16 @@ Heistelago = {
 	game_file = SavePath .. "game_to_ap.json",  -- written here, read by the client
 	-- Mod's own save: applied items, sent checks, cleared heists... (per seed).
 	state_file = SavePath .. "heistelago_state.json",
+	-- Last ap_file content seen while connected, so locks still work when the client is closed.
+	-- Kept out of state_file: it is large, and re-encoding it at every save causes stutters.
+	ap_cache_file = SavePath .. "heistelago_ap_cache.json",
 	-- DLC ownership, read by the client's /dlc command to build the YAML owned_dlc option.
 	dlc_file = SavePath .. "heistelago_dlc.json",
 	dlc_written = false,  -- dlc_file written for this game start
 	poll_interval = 1,  -- seconds between two reads of ap_file
 
 	ap = nil,  -- last ap_to_game.json content with connected = true (or cached copy)
+	ap_raw = nil,  -- raw text of the last ap_file read: decoding is skipped while it is unchanged
 	connected = false,  -- client currently connected to the AP server
 	state = nil,  -- persistent state, see new_state()
 	bags = { level_id = nil, count = 0 },  -- bags secured in the current run
@@ -59,14 +63,22 @@ function H:log(msg)
 	log("[Heistelago] " .. tostring(msg))
 end
 
-local function read_json(path)
+local function read_file(path)
 	local file = io.open(path, "r")
 	if not file then
 		return nil
 	end
 	local content = file:read("*all")
 	file:close()
-	-- pcall: a file being rewritten by the client may be incomplete, just retry next poll.
+	return content
+end
+
+-- SuperBLT's JSON is pure Lua and slow on big files: only decode when the content matters.
+local function decode_json(content)
+	if not content then
+		return nil
+	end
+	-- pcall: a file being rewritten may be incomplete, just retry next poll.
 	local ok, data = pcall(json.decode, content)
 	if ok and type(data) == "table" then
 		return data
@@ -74,14 +86,22 @@ local function read_json(path)
 	return nil
 end
 
-local function write_json(path, data)
+local function read_json(path)
+	return decode_json(read_file(path))
+end
+
+local function write_file(path, content)
 	local file = io.open(path, "w")
 	if not file then
 		H:log("Cannot write " .. path)
 		return
 	end
-	file:write(json.encode(data))
+	file:write(content)
 	file:close()
+end
+
+local function write_json(path, data)
+	write_file(path, json.encode(data))
 end
 
 -- --- Persistent state ----------------------------------------------------------------------------
@@ -96,7 +116,6 @@ function H:new_state(seed)
 		pending = {},  -- bonuses and traps waiting to be applied: { name, from }
 		recent = {},  -- last items received, newest first: { name, from }
 		chat_backlog = {},  -- messages sent while no chat was available, posted in the next heist
-		ap = nil,  -- cached ap_file content, so locks still work when the client is closed
 	}
 end
 
@@ -111,6 +130,9 @@ function H:load_state(seed)
 		self.state.pending = self.state.pending or {}
 		self.state.recent = self.state.recent or {}
 		self.state.chat_backlog = self.state.chat_backlog or {}
+		-- Older versions cached ap_file inside the state: keep it as a fallback, but out of the state.
+		self.legacy_ap = self.state.ap
+		self.state.ap = nil
 		return true
 	end
 	self.state = self:new_state(seed)
@@ -162,7 +184,17 @@ end
 -- --- Polling the client --------------------------------------------------------------------------
 
 function H:poll()
-	local data = read_json(self.ap_file)
+	-- Reading the file is cheap; decoding it is not (slot_data + every item received).
+	-- The client only rewrites it when something changed, so most polls stop here.
+	local raw = read_file(self.ap_file)
+	if raw ~= nil and raw == self.ap_raw and self.state then
+		return
+	end
+	local data = decode_json(raw)
+	if raw ~= nil and data == nil and self.state then
+		return  -- unreadable (being replaced): keep the current state, retry next poll
+	end
+	self.ap_raw = raw
 	self.connected = data ~= nil and data.connected == true
 
 	if self.connected then
@@ -176,17 +208,25 @@ function H:poll()
 		end
 		local changed = reloaded or self.ap == nil or #(data.items or {}) ~= #(self.ap.items or {})
 		self.ap = data
+		self.legacy_ap = nil
+		-- Raw copy, no re-encoding: the content only changes when the client rewrites the file.
+		write_file(self.ap_cache_file, raw)
 		if changed then
-			self.state.ap = data
 			self:process_new_items()
 			self:warn_unplayable_heists()
 			self:save_state()
 			self:write_game_file()  -- applied_index, saved on the server by the client
 		end
 	elseif not self.state then
-		-- Client closed or not connected yet: use the last known data from the save.
+		-- Client closed or not connected yet: use the last known data from the cache.
 		self:load_state(nil)
-		self.ap = self.state.ap
+		local cached = read_json(self.ap_cache_file)
+		if cached and cached.seed == self.state.seed then
+			self.ap = cached
+		else
+			self.ap = self.legacy_ap
+		end
+		self.legacy_ap = nil
 	end
 end
 
@@ -264,7 +304,11 @@ function H:write_dlc_file()
 end
 
 -- Heists of the seed that need a DLC the player doesn't own (wrong owned_dlc in the YAML), sorted.
+-- nil if DLC can't be checked yet: before tweak_data loads, BeardLib's is_dlc_unlocked hook crashes.
 function H:unplayable_heists()
+	if not managers.dlc or not tweak_data then
+		return nil
+	end
 	local result = {}
 	local slot_data = self:slot_data()
 	for name, heist in pairs(slot_data and slot_data.heists or {}) do
@@ -278,10 +322,13 @@ end
 
 -- Once per seed: warn if the seed has heists the player can't start.
 function H:warn_unplayable_heists()
-	if self.state.dlc_warned then
+	if not self.state or self.state.dlc_warned or not self:slot_data() then
 		return
 	end
 	local heists = self:unplayable_heists()
+	if not heists then
+		return  -- too early, retried at the next poll
+	end
 	if #heists > 0 then
 		self:notify("WARNING: your seed has " .. #heists .. " heist(s) from DLC you don't own: "
 			.. table.concat(heists, ", ") .. ". Check owned_dlc in your YAML (client command /dlc).")
@@ -616,6 +663,7 @@ local function on_update(t, dt)
 		H.timer = 0
 		H:poll()
 		H:write_dlc_file()
+		H:warn_unplayable_heists()
 		H:check_goal()
 		H:flush_chat_backlog()
 		H:update_fillers()

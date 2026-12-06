@@ -116,7 +116,7 @@ HEISTS: tuple[Heist, ...] = (
 	Heist(9, "Ukrainian Job", ("ukrainian_job_prof",), None,
 	      (Day("ukrainian_job"),)),
 	Heist(10, "Framing Frame", ("framing_frame",), None,
-	      (Day("framing_frame_1", SOME), Day("framing_frame_2"), Day("framing_frame_3", MANY))),
+	      (Day("framing_frame_1", SOME), Day("framing_frame_2", SOME), Day("framing_frame_3", MANY))),
 	Heist(11, "Big Oil", ("welcome_to_the_jungle_wrapper_prof", "welcome_to_the_jungle_prof",
 	                      "welcome_to_the_jungle_night_prof"), None,
 	      (Day("welcome_to_the_jungle_1", FEW, ("welcome_to_the_jungle_1_night",)), Day("welcome_to_the_jungle_2"))),
@@ -174,7 +174,7 @@ HEISTS: tuple[Heist, ...] = (
 
 	# --- Event heists ---
 	Heist(37, "Lab Rats", ("nail",), None,
-	      (Day("nail", ENDLESS),)),
+	      (Day("nail", (1,2,4)),)),
 	Heist(38, "Prison Nightmare", ("help",), None,
 	      (Day("help", SOME),)),
 	Heist(39, "Safehouse Nightmare", ("haunted",), None,
@@ -214,7 +214,7 @@ HEISTS: tuple[Heist, ...] = (
 	Heist(55, "Beneath the Mountain", ("pbr",), "The Point Break Heists",
 	      (Day("pbr", SOME),)),
 	Heist(56, "Birth of Sky", ("pbr2",), "The Point Break Heists",
-	      (Day("pbr2", SOME),)),
+	      (Day("pbr2"),)),
 	Heist(57, "Goat Simulator", ("peta",), "Goat Simulator Heist",
 	      (Day("peta", SOME), Day("peta2", SOME))),
 	Heist(58, "Counterfeit", ("pal",), "Counterfeit & Undercover",
